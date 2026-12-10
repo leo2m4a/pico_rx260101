@@ -2,16 +2,16 @@
 #include "pico/stdlib.h"
 #include "hardware/i2c.h"
 
-// SHT40 與 LCD 共用 I2C1（GPIO6 = SDA、GPIO7 = SCL），和 global_def.h 的 I2C_PORT 相同。
-// 原本設成 i2c0 / GPIO4、5，和板子接線不符，SHT40 永遠偵測不到。
-#define I2C_PORT i2c1
-#define I2C_SDA_PIN 6
-#define I2C_SCL_PIN 7
+// SHT40 走獨立的 i2c0（GPIO4 = SDA、GPIO5 = SCL），和 LCD 的 I2C1（GPIO6/7）分開。
+// 注意：s009 曾經把這裡改成 i2c1 / GPIO6、7，結果 SHT40 偵測不到，temp/humd 回 FFFF。
+// 依據是 s006 以前偵測失敗會卡在 while(1)，而當時板子開機正常，代表 SHT40 確實在 i2c0。
+#define I2C_PORT i2c0
+#define I2C_SDA_PIN 4
+#define I2C_SCL_PIN 5
 
 /**
  * Initialize I2C communication on the Raspberry Pi Pico.
- * main() 已經用 400 kHz 初始化過 I2C1；這裡用同樣的速度，避免把 LCD 的匯流排降到 100 kHz。
- * SHT40 最高支援 1 MHz，400 kHz 沒問題。
+ * 400 kHz；SHT40 最高支援 1 MHz，沒問題。
  */
 void sensirion_i2c_hal_init(void) {
     i2c_init(I2C_PORT, 400 * 1000);

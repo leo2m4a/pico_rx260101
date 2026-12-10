@@ -28,7 +28,8 @@ This project is designed for the **宅老大 Pico LoRa** development board, whic
 |---|---|---|
 | SX1262 LoRa | SPI1 | MISO=12, MOSI=11, SCK=10, CS=3 |
 | SX1262 control | GPIO | DIO1=20, RST=15, BUSY=2 |
-| I2C LCD + SHT40 | I2C1 | SDA=6, SCL=7 |
+| I2C LCD (0x27 or 0x3F, auto-detected) | I2C1 | SDA=6, SCL=7 |
+| SHT40 (0x44, optional) | I2C0 | SDA=4, SCL=5 |
 | DS18B20 | OneWire | GPIO16 |
 | UART1 | UART | TX=8, RX=9 |
 | Relay K0 | GPIO | GPIO28 |
