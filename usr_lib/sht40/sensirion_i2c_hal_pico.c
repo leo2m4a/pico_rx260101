@@ -11,10 +11,11 @@
 
 /**
  * Initialize I2C communication on the Raspberry Pi Pico.
- * 400 kHz；SHT40 最高支援 1 MHz，沒問題。
+ * 100 kHz。這條 i2c0 只有 SHT40，而且只靠 RP2040 內部提升電阻（約 50-80 kΩ），
+ * 拉快到 400 kHz 上升時間不一定夠，也沒有好處，所以維持 100 kHz。
  */
 void sensirion_i2c_hal_init(void) {
-    i2c_init(I2C_PORT, 400 * 1000);
+    i2c_init(I2C_PORT, 100 * 1000);
     gpio_set_function(I2C_SDA_PIN, GPIO_FUNC_I2C);
     gpio_set_function(I2C_SCL_PIN, GPIO_FUNC_I2C);
     gpio_pull_up(I2C_SDA_PIN);
