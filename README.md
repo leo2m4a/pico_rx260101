@@ -38,7 +38,7 @@ This project is designed for the **宅老大 Pico LoRa** development board, whic
 
 ### Pico SDK
 
-This project requires **Pico SDK 2.2.0**. Follow the [official setup guide](https://datasheets.raspberrypi.com/pico/getting-started-with-pico.pdf) to install the SDK.
+This project requires **Pico SDK 2.3.1** (set as `sdkVersion` in `CMakeLists.txt`). Follow the [official setup guide](https://datasheets.raspberrypi.com/pico/getting-started-with-pico.pdf) to install the SDK.
 
 ### RadioLib (Required — must be cloned manually)
 
@@ -78,7 +78,7 @@ Flash the resulting `.uf2` file to the Pico by holding BOOTSEL and dragging the 
 
 ## RF Protocol
 
-The device operates as a slave node (SID `0x84`). It listens for 12-byte LoRa packets and replies with sensor data. Command processing is handled in `slv_rf_cmd_proc.cpp`.
+The device operates as a slave node (SID `0x84`). It reads each received LoRa packet at its actual length, up to 32 bytes (longer packets are truncated), and replies with sensor data. Command processing is handled in `slv_rf_cmd_proc.cpp`.
 
 The full UART/RF packet format is documented in [`docs/pico_lora_cmd2604091.ods`](docs/pico_lora_cmd2604091.ods) (LibreOffice Calc spreadsheet).
 
@@ -88,6 +88,7 @@ The slave only acts on a write whose SID (byte 3) matches its own. Byte 5 select
 
 | Addr (byte 5) | Request data | Effect | Reply |
 |---|---|---|---|
+| `0x00` | Byte 6 `0x1e` (enable) or `0xf1` (disable), bytes 8–9 password | Turns schedule control on or off; unchanged if the password is wrong. When on, the schedule overrides manual relay writes within 1 s | 16 bytes: `0x89`, `0x10`, `0x00`, SID, `0x11`, `0x00`, current state (`0x1e`/`0xf1`) in byte 6, zeros |
 | `0x04` | Byte 6 write-enable mask, byte 7 value | Sets the relay bits selected by the mask | 16 bytes: `0x89`, `0x10`, …, `0x11`, `0x04`, sensor data in bytes 6–14, `0xaa` |
 | `0x10` | Bytes 6–13 | Stores `gSCH_RLY[0..7]` | 16 bytes, see below |
 | `0x11` | Bytes 6–13 | Stores `gSCH_RLY[8..15]` | 16 bytes, see below |
@@ -95,9 +96,55 @@ The slave only acts on a write whose SID (byte 3) matches its own. Byte 5 select
 
 The schedule write reply sends back the stored bytes so the master can check them: `0x89`, `0x10`, `0x00`, SID, `0x11`, addr, the 8 stored bytes in bytes 6–13, `0x00`, addr.
 
+### Settings storage (slave flash)
+
+The slave saves its relay schedule (`gSCH_RLY`, 96 bytes) and the schedule enable flag (`gCTRL_SCH_EN`) in the Pico's own flash, so they survive a reset. The code is in `cfg_flash.c` / `cfg_flash.h`.
+
+**When it saves:** each write to addr `0x00` (schedule enable/disable) or `0x10`–`0x12` (schedule) marks the settings as changed. The main loop saves them after the RF reply has gone out, because writing flash disables interrupts for tens of milliseconds.
+
+**Where:** the last two 4 KB sectors of flash, located from `PICO_FLASH_SIZE_BYTES`:
+
+| Sector | Role |
+|---|---|
+| Second to last | Primary: the stored settings, read at boot |
+| Last | Secondary: scratch copy used while saving, normally erased |
+
+**Record format** (one 256-byte flash page at the start of the sector):
+
+| Offset | Size | Contents |
+|---|---|---|
+| `0` | 4 | Magic `SCFG` |
+| `4` | 1 | Version (`1`) |
+| `5` | 1 | Reserved |
+| `6` | 2 | Payload length, little endian |
+| `8` | 2 | CRC-16/CCITT-FALSE of the payload, little endian |
+| `10` | 2 | Reserved |
+| `12` | 97 | Payload: schedule enable (1 byte), then `gSCH_RLY` (96 bytes) |
+
+A record is valid only if the magic, version, length and CRC all match.
+
+**Saving** (`cfg_flash_save`): write the record to the secondary sector, then to the primary, read the primary back to verify it, then erase the secondary. If power is lost partway, the complete copy in the secondary sector is still there.
+
+**At boot** (`cfg_flash_boot`):
+- If the secondary sector holds a valid record, the last save was interrupted: it is copied to the primary sector and the secondary is erased.
+- Otherwise the primary record is loaded.
+- If neither is valid (a new board), the defaults from `param_init()` are kept.
+
+**LCD indicator** (row 0, column 14):
+
+| Char | Meaning |
+|---|---|
+| `P` | Boot: loaded from the primary sector |
+| `R` | Boot: recovered from the secondary sector |
+| `D` | Boot: no saved settings, using defaults |
+| `S` | Save succeeded |
+| `F` | Save failed verification (the secondary copy is kept and restored at next boot) |
+
+> Flash writes assume only core 0 is running. If core 1 is ever used, `cfg_flash.c` must switch to the `multicore_lockout` API.
+
 ### Schedule storage (master EEPROM)
 
-The slave keeps `gSCH_RLY` in RAM only, so schedules written with addr `0x10`–`0x12` are lost on reset. Schedules are stored on the master's AT24C32 EEPROM (I2C `0x57`, 32-byte pages). See [pico_mst_260219](https://github.com/leo2m4a/pico_mst_260219) and the **EEPROM** sheet in the packet format spreadsheet.
+The master also keeps schedules on its AT24C32 EEPROM (I2C `0x57`, 32-byte pages). See [pico_mst_260219](https://github.com/leo2m4a/pico_mst_260219) and the **EEPROM** sheet in the packet format spreadsheet.
 
 | Address | Contents |
 |---|---|
