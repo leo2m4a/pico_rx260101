@@ -191,7 +191,8 @@ void param_init(void)
     {
       gSCH_RLY[i] = 0;gSCH_RLY[i+24] = 0;gSCH_RLY[i+48] = 0;gSCH_RLY[i+72] = 0;
     }    
-    for(i=17;i<23;i++)
+    // [fix] 原本是 i<23，第 23 時（gSCH_RLY[23]）沒設到、停在 0，和 17–22 時不一致
+    for(i=17;i<24;i++)
     {
       gSCH_RLY[i] = 0xff;gSCH_RLY[i+24] = 0xff;gSCH_RLY[i+48] = 0xff;gSCH_RLY[i+72] = 0xff;
     }    
