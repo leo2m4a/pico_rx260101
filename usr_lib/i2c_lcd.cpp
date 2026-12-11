@@ -5,6 +5,10 @@
 #include "i2c_lcd.h"
 #include "hardware/i2c.h"
 
+// gPARAM_lcd_i2caddr 的唯一定義（標頭裡是 extern 宣告）。
+// 開機時 lcd_detect_addr() 會把它改成實際有回應的位址；這個值是偵測失敗時的退路。
+int gPARAM_lcd_i2caddr = 0x27;
+
 //sub function
 void i2c_write_byte(uint8_t val) {
 //#ifdef i2c_default

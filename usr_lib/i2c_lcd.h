@@ -34,10 +34,15 @@ const int LCD_BACKLIGHT = 0x08;
 
 const int LCD_ENABLE_BIT = 0x04;
 
-// LCD 位址在 lcd_init() 開機自動偵測（0x27 / 0x3f），下面的值只是兩個都沒回應時的預設值
-static int gPARAM_lcd_i2caddr = 0x27;
-//8574a4
-//static int gPARAM_lcd_i2caddr = 0x3f;
+// LCD 的 I2C 位址，在 lcd_init() 開機時自動偵測（PCF8574 = 0x27、PCF8574A = 0x3f）。
+// 兩個都沒回應時維持 i2c_lcd.cpp 裡的預設值 0x27。
+//
+// [註] 這裡宣告成 extern 而不是 static。原本寫成「static int ... = 0x27;」放在標頭裡，
+//   每個 include 這個標頭的 .cpp 都會各自拿到一份獨立的變數：lcd_detect_addr() 偵測的
+//   結果只會寫進 i2c_lcd.cpp 那一份，其他檔案讀到的永遠是預設值。目前只有 i2c_lcd.cpp
+//   真的用到它，所以看不出問題，但任何想讀這個位址的新程式都會踩到。
+//   改成 extern 之後整個專案共用同一個變數，定義在 i2c_lcd.cpp。
+extern int gPARAM_lcd_i2caddr;
 
 // Modes for lcd_send_byte
 #define LCD_CHARACTER  1
