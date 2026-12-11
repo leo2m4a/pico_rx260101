@@ -3,6 +3,11 @@ uint32_t gPARAM_fcnt_100ms;
 uint32_t gPARAM_fcnt_1s;
 volatile uint32_t gPARAM_actflag;   // [fix] volatile：ISR 與主迴圈共用
 
+// [tx power] begin() 之後讀回的 OCP 設定值（mA）。預期為 RF_OCP_MA (140)。
+//   0 = setCurrentLimit() 失敗；明顯小於 140（例如 RadioLib 留下的 60）表示
+//   OCP 沒設成功，實際發射功率會低於 RF_TX_POWER_DBM 的設定。開機時會在 LCD 示警。
+uint16_t gPARAM_rf_ocp_ma = 0;
+
 uint32_t gVAR_btn_u=0;
 uint32_t gVAR_btn_d=0;
 

@@ -27,7 +27,33 @@ static inline void actflag_clr(uint32_t m)
 #endif
 
 // 韌體版號：開機時顯示在 LCD，用來確認新程式真的燒進去了。每次改完程式請加一號。
-#define FW_VERSION "s012"
+#define FW_VERSION "s013"
+
+// ---------------------------------------------------------------------------
+// [rf] 發射相關設定
+// ---------------------------------------------------------------------------
+// 發射功率（dBm）。SX1262 可設範圍 -9 .. +22。master / slave 不必相同。
+//
+// 注意：920-925 MHz 在台灣屬「低功率射頻電機」，實際允許的上限依 NCC
+//   低功率射頻器材技術規範（LP0002）為準；而且天線增益要計入 EIRP，
+//   模組的輸出功率不等於實際輻射功率。調高之前請先確認法規上限。
+#define RF_TX_POWER_DBM 20
+
+// OCP（過電流保護）上限，單位 mA。SX1262 的裝置預設是 140 mA。
+//
+// 為什麼要自己設：RadioLib 的 SX126x::begin() 會寫入 setCurrentLimit(60.0)，
+//   把 OCP 壓到 60 mA；而 SX126x::setOutputPower() 的流程是
+//   「讀出目前 OCP → 呼叫 SetPaConfig → 把剛才讀到的值寫回」，
+//   所以 SetPaConfig 本來會把 OCP 回復成裝置預設 140 mA，卻又被那個 60 蓋回去。
+//   SX1262 在 +22 dBm 時的典型總消耗電流是 118 mA（Semtech AN1200.37, 3.3 V），
+//   PA 電流被掐在 60 mA 的話，實際輸出就達不到設定的功率。
+//   因此必須在 begin() 之後呼叫 setCurrentLimit(RF_OCP_MA) 設回來。
+//   設好之後再呼叫 setOutputPower() 也會維持此值（因為它是讀了再寫回）。
+//
+// 調高 OCP 等於允許更大的 TX 突波電流（約 100 mA 以上，持續一個封包的
+//   airtime，SF7/BW125 下 12-20 bytes 約 41-57 ms）。USB 供電沒問題，
+//   電池或較弱的 LDO 要確認不會掉壓重開。
+#define RF_OCP_MA 140.0f
 
 // SPI Defines
 // We are going to use SPI 0, and allocate it to the following GPIO pins
