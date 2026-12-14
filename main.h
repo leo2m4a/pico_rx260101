@@ -8,6 +8,23 @@ volatile uint32_t gPARAM_actflag;   // [fix] volatile：ISR 與主迴圈共用
 //   OCP 沒設成功，實際發射功率會低於 RF_TX_POWER_DBM 的設定。開機時會在 LCD 示警。
 uint16_t gPARAM_rf_ocp_ma = 0;
 
+// ---------------------------------------------------------------------------
+// [beacon sync] 微秒級的網路時間錨點
+// ---------------------------------------------------------------------------
+// 為什麼要另外弄一套：gPARAM_fcnt_100ms 的解析度就是 100 ms 一跳，而 beacon 的
+//   系統性偏移只有 45 ms——比一跳還小，根本沒辦法用那個計數器表達。要補償就只能
+//   去動 100 ms timer 的相位（取消再重設），但那等於把整個系統時鐘的來源拿掉重接，
+//   萬一重設失敗時鐘就停了，風險不值得。
+//
+// 所以改成「不動既有時鐘，另外記一個錨點」：記住某一個已知的 master 時刻，以及
+//   它對應的本地硬體計時器讀值。之後任何需要優於 100 ms 精度的地方（TDMA 時槽）
+//   都從這個錨點推算，精度由 time_us_64() 決定而不是 timer 相位。
+//   既有的 gPARAM_fcnt_100ms / Ary_currentTime 行為完全不變，顯示和既有邏輯不受影響。
+volatile uint64_t gPARAM_rx_us = 0;          // DIO1 RxDone 當下的 time_us_64()（ISR 寫入）
+volatile uint64_t gPARAM_net_anchor_us = 0;  // 錨點：本地時間
+volatile uint32_t gPARAM_net_anchor_ms = 0;  // 錨點：對應的 master 當日毫秒數（已含偏移補償）
+volatile uint8_t  gPARAM_net_valid = 0;      // 0 = 還沒收過 beacon，網路時間不可用
+
 uint32_t gVAR_btn_u=0;
 uint32_t gVAR_btn_d=0;
 

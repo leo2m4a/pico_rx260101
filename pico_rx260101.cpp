@@ -59,12 +59,19 @@ SensorData Ary_sensor;
 
 //
 uint8_t sub_min_div10(unsigned char );
+uint32_t slv_nettime_ms(void);
+int32_t  slv_nettime_err_ms(void);
 // 中斷服務程式
 void irqRadio(uint gpio, uint32_t events) {
     // 檢查是否為 DIO1 引腳中斷
     if (gpio == RADIO_DIO1_PIN) {
         if(rf_state == 0)
         {
+// [beacon sync] 在 ISR 裡取時間戳記，而不是等主迴圈處理到才取。
+//   DIO1 拉起的那一刻就是「收完整包」的時刻，這裡取到的是最準的；
+//   等進到主迴圈再取，就會把主迴圈當下在忙什麼（LCD、DS18B20…）的延遲
+//   全部算進對時誤差，那個是會變動的抖動，補償不掉。
+gPARAM_rx_us = time_us_64();
 receivedFlag = true;
         }
         else
@@ -204,6 +211,54 @@ void system_init(void)
     // Add your system initialisation code here
 
 }
+// [beacon sync] 目前的網路時間，單位是「當日毫秒數」（0 .. 86399999）。
+//   精度不受 100 ms timer 限制：從 beacon 建立的錨點用硬體計時器往前推算。
+//   這是將來 TDMA 算時槽要用的東西——時槽編號 = slv_nettime_ms() / 時槽長度。
+//   gPARAM_net_valid 為 0（還沒收過 beacon）時回傳 0，呼叫端要自己先檢查。
+//
+//   誤差來源只剩三項，而且都比原本的 45 ms 小一個數量級：
+//     1. BEACON_SYNC_OFFSET_MS estimate 與實際空中時間的差（可實測校準）
+//     2. master 從整秒到真的開始發射之間的延遲（主迴圈處理時間）
+//     3. 上次對時之後累積的時鐘漂移：20 秒的 beacon 間隔、雙邊各 ±30 ppm
+//        最差約 1.2 ms（見 slv_nettime_err_ms()）
+uint32_t slv_nettime_ms(void)
+{
+    uint64_t anchor_us;
+    uint32_t anchor_ms;
+
+    if (gPARAM_net_valid == 0) { return 0; }
+
+    // 64 位元在 Cortex-M0+ 上不是單一指令讀寫，錨點又可能在中斷裡被更新，
+    // 所以讀的時候要關中斷，避免讀到寫到一半的值。
+    uint32_t irq_s = save_and_disable_interrupts();
+    anchor_us = gPARAM_net_anchor_us;
+    anchor_ms = gPARAM_net_anchor_ms;
+    restore_interrupts(irq_s);
+
+    uint64_t el_ms = (time_us_64() - anchor_us) / 1000u;
+    return (uint32_t)((anchor_ms + el_ms) % 86400000u);
+}
+
+// [beacon sync] 目前網路時間的誤差上界（ms），由「距離上次對時多久」乘上時鐘漂移算出。
+//   用途：TDMA 的保護時間要大於這個值，否則可能發到隔壁時槽去。
+//   回傳 -1 表示還沒對過時，網路時間不可用。
+//   NET_DRIFT_PPM 取雙邊各 ±30 ppm 的最差情況 60 ppm；RP2040 板上的晶振規格
+//   通常是 ±30 ppm，若實測過可以改小。
+#define NET_DRIFT_PPM 60
+int32_t slv_nettime_err_ms(void)
+{
+    uint64_t anchor_us;
+
+    if (gPARAM_net_valid == 0) { return -1; }
+
+    uint32_t irq_s = save_and_disable_interrupts();
+    anchor_us = gPARAM_net_anchor_us;
+    restore_interrupts(irq_s);
+
+    uint64_t since_ms = (time_us_64() - anchor_us) / 1000u;
+    return (int32_t)((since_ms * NET_DRIFT_PPM) / 1000000u);
+}
+
 uint8_t sub_min_div10(unsigned char min_val)
 {
        if(min_val>=50)  {return 5;}
@@ -533,12 +588,30 @@ int main()
         uint32_t irq_s = save_and_disable_interrupts();
         // [fix #4] 100 ms 計數一起歸零：原本只設秒數，秒的邊界仍沿用本地舊相位，最多差 0.9 s。
         //          master 在整秒時發 beacon，收到時就當成這一秒的開頭。
-        //          （仍有 beacon 空中時間 ~41 ms + 兩端主迴圈延遲 + 100 ms timer 相位的誤差）
-        gPARAM_fcnt_100ms = 0;
+        //
+        // [beacon sync] 這裡的 100 ms 計數仍然只能用 100 ms 為單位，而 BEACON_SYNC_OFFSET_MS
+        //   預設是 45 ms（比一跳還小），整數部分算出來是 0，所以這個計數器的行為跟以前一樣。
+        //   只有當 beacon 變長到超過 100 ms（例如改用 SF9 以上）時，這裡才會真的補上跳數。
+        //   真正的補償在下面的網路時間錨點，那個不受 100 ms 解析度限制。
+        gPARAM_fcnt_100ms = BEACON_SYNC_OFFSET_MS / 100;
         gPARAM_fcnt_1s = Ary_receiveTime.sec;
         Ary_currentTime.sec = Ary_receiveTime.sec;
         Ary_currentTime.min = Ary_receiveTime.min;
         Ary_currentTime.hour = Ary_receiveTime.hour;
+
+        // [beacon sync] 建立微秒級的網路時間錨點。
+        //   gPARAM_rx_us 是 DIO1 拉起（收完整包）那一刻的本地時間；那一刻 master 的時間
+        //   是 beacon 裡帶的 時:分:秒 再加上 BEACON_SYNC_OFFSET_MS（beacon 的空中時間）。
+        //   兩者配成一對，之後就能用 time_us_64() 推算出任意時刻的網路時間。
+        //   這裡已經在關中斷的區間內，讀 64 位元的 gPARAM_rx_us 不會被 ISR 寫到一半。
+        {
+          uint32_t sod_ms = ((uint32_t)Ary_receiveTime.hour * 3600u
+                           + (uint32_t)Ary_receiveTime.min  * 60u
+                           + (uint32_t)Ary_receiveTime.sec) * 1000u;
+          gPARAM_net_anchor_us = gPARAM_rx_us;
+          gPARAM_net_anchor_ms = (sod_ms + BEACON_SYNC_OFFSET_MS) % 86400000u;
+          gPARAM_net_valid     = 1;
+        }
         restore_interrupts(irq_s);
       }
       else if((gPARAM_actflag & 0x8) == 0x8)
